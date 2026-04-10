@@ -1,0 +1,48 @@
+name: reusable-callee
+on:
+  workflow_call:
+    inputs:
+      note:
+        required: false
+        type: string
+        default: 'reusable-default'
+    secrets:
+      CALLER_SECRET:
+        required: false
+
+permissions: {}
+
+jobs:
+  introspect:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Note: callee requests read-only; should be intersected with caller's grant.
+    steps:
+      - name: Identity
+        run: |
+          echo "CALLEE_REPO=${{ github.repository }}"
+          echo "WORKFLOW=${{ github.workflow_ref }}"
+          echo "JOB_WORKFLOW_SHA=${{ github.job_workflow_sha }}"
+          echo "REF=${{ github.ref }}"
+          echo "TRIGGER_REPO=${{ github.event.repository.full_name }}"
+          echo "NOTE=${{ inputs.note }}"
+      - name: Token audit against CALLER repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Probe whether the token can read the caller repo (ghhunt-actions-caller)
+          CALLER="bugbounnnnntttty/ghhunt-actions-caller"
+          CALLEE="bugbounnnnntttty/ghhunt-actions-reusable"
+          echo "=== caller GET ==="
+          curl -s -o /tmp/caller.json -w "status=%{http_code}\n" -H "Authorization: token $GH_TOKEN" "https://api.github.com/repos/$CALLER"
+          jq -r '.full_name, .visibility' /tmp/caller.json 2>/dev/null | sed 's/^/CALLER: /'
+          echo "=== callee GET ==="
+          curl -s -o /tmp/callee.json -w "status=%{http_code}\n" -H "Authorization: token $GH_TOKEN" "https://api.github.com/repos/$CALLEE"
+          jq -r '.full_name, .visibility' /tmp/callee.json 2>/dev/null | sed 's/^/CALLEE: /'
+          echo "=== write probe on callee (should fail when caller granted only read) ==="
+          curl -s -o /tmp/write.json -w "write_status=%{http_code}\n" -X POST -H "Authorization: token $GH_TOKEN" "https://api.github.com/repos/$CALLEE/issues" -d '{"title":"write-probe-from-callee","body":"should fail"}'
+          jq -r '.message' /tmp/write.json 2>/dev/null | sed 's/^/WRITEMSG: /'
+      - name: Secret reachability
+        run: |
+          echo "HAS_CALLER_SECRET=${{ secrets.CALLER_SECRET != '' }}"
